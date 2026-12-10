@@ -1,0 +1,95 @@
+# PUBLIC runner repo, second workflow (.github/workflows/preview.yml): visual QC previews.
+# For every queued episode that is NOT yet visual_ok and has no preview, render a dry run (no upload) and commit its contact sheet
+# to previews/ in the PRIVATE repo. A reviewer (Claude) looks at the sheet, then sets visual_ok. Episode names never appear in this public log.
+name: preview-episodes
+on:
+  schedule:
+    - cron: "0 15 * * 0"      # Sunday 15:00 UTC (22:00 WIB), after the weekly batch (19:41 WIB) has landed
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency: preview-episodes
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      idx: ${{ steps.l.outputs.idx }}
+      n: ${{ steps.l.outputs.n }}
+    steps:
+      - name: mask the private repo name
+        run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - id: l
+        working-directory: studio
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, glob, os
+          todo = []
+          for f in sorted(glob.glob('episodes/queue/*/*.json')):
+              ep = json.load(open(f, encoding='utf-8-sig'))
+              if not ep.get('visual_ok') and not os.path.exists(f"previews/{ep['id']}.jpg"): todo.append(f)
+          print('n=%d' % len(todo)); print('idx=%s' % json.dumps(list(range(len(todo)))))
+          PY
+  render:
+    needs: list
+    if: needs.list.outputs.n != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        idx: ${{ fromJson(needs.list.outputs.idx) }}
+    env:
+      LIB: /home/runner/lemo-opuscar
+    steps:
+      - name: mask the private repo name
+        run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - run: pip install -r studio/requirements.txt
+      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
+      - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
+      - run: sh "$LIB/tools/fetch.sh" hdri
+      - name: render the preview (output kept out of this public log)
+        id: run
+        working-directory: studio
+        run: |
+          mkdir -p logs previews
+          FILE=$(python3 - <<'PY'
+          import json, glob, os
+          todo = []
+          for f in sorted(glob.glob('episodes/queue/*/*.json')):
+              ep = json.load(open(f, encoding='utf-8-sig'))
+              if not ep.get('visual_ok') and not os.path.exists(f"previews/{ep['id']}.jpg"): todo.append(f)
+          print(todo[${{ matrix.idx }}])
+          PY
+          )
+          SLOT=$(echo "$FILE" | cut -d/ -f3)
+          ID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1],encoding='utf-8-sig'))['id'])" "$FILE")
+          set +e
+          ( while sleep 300; do echo "alive $(date -u +%H:%M)"; done ) &
+          HB=$!
+          python pipeline/run.py "$SLOT" --dry-run --episode "$FILE" > "logs/preview-$ID.log" 2>&1
+          CODE=$?
+          kill $HB 2>/dev/null
+          D=$(date -u +%F)
+          cp -f "out/qc/$ID.jpg" "previews/$ID.jpg" 2>/dev/null || true
+          echo "preview exit=$CODE (log + sheet: private repo)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - name: save preview back to the PRIVATE repo
+        if: always()
+        working-directory: studio
+        run: |
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add -f previews/ logs/ || true
+          git commit -q -m "preview update" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+      - name: fail the job if the render failed
+        if: steps.run.outputs.code != '0'
+        run: exit 1
