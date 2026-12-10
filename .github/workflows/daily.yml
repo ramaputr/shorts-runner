@@ -74,6 +74,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r studio/requirements.txt
+      - name: ffmpeg (QC needs ffprobe)
+        run: for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break || sleep 10; done
       - name: fetch the stocked film, upload and schedule it (output kept out of this public log)
         working-directory: studio
         run: |
