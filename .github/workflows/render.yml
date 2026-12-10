@@ -206,7 +206,7 @@ jobs:
           cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add memory/ episodes/ || true
-          git rm -r -q --cached voice-cache 2>/dev/null || true
+          git add -A -f voice-cache 2>/dev/null || true    # stages only the deletion of this episode's narration (other renders may be running)
           git add -f logs/ previews/ || true
           git commit -q -m "run update" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
