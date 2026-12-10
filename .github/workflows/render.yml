@@ -125,9 +125,16 @@ jobs:
         with: { python-version: "3.12" }
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
       - name: ffmpeg 7 (mux.sh refuses older; Ubuntu ships 6.1)
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with: { ffmpeg-version: release }
-      - run: ffmpeg -version | head -1
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e
+          B=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
+          URL=$(gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '[.assets[].browser_download_url | select(test("n7\\.[0-9]+-latest-linux64-gpl-7\\.[0-9]+\\.tar\\.xz$"))][0] // empty' || true)
+          [ -n "$URL" ] || URL=$B/ffmpeg-master-latest-linux64-gpl.tar.xz
+          mkdir -p "$HOME/ff7" && curl -fsSL --retry 4 "$URL" | tar xJ -C "$HOME/ff7" --strip-components=1
+          echo "$HOME/ff7/bin" >> "$GITHUB_PATH"
+          "$HOME/ff7/bin/ffmpeg" -version | head -1
+          "$HOME/ff7/bin/ffprobe" -version | head -1
       - run: pip install -r studio/requirements.txt
       - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
       - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
