@@ -62,7 +62,14 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - name: apt install (retried, runner mirrors are sometimes briefly down)
+        run: |
+          ok=0
+          for i in 1 2 3 4 5; do
+            if sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng; then ok=1; break; fi
+            echo "apt attempt $i failed, retrying"; sleep $((i * 20))
+          done
+          [ "$ok" = 1 ]
       - run: pip install -r studio/requirements.txt
       - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
       - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
@@ -123,7 +130,14 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - name: apt install (retried, runner mirrors are sometimes briefly down)
+        run: |
+          ok=0
+          for i in 1 2 3 4 5; do
+            if sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng; then ok=1; break; fi
+            echo "apt attempt $i failed, retrying"; sleep $((i * 20))
+          done
+          [ "$ok" = 1 ]
       - name: ffmpeg 7 (mux.sh refuses older; Ubuntu ships 6.1)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
