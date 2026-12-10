@@ -6,12 +6,13 @@ name: daily-short
 on:
   schedule:
     - cron: "0 12 * * *"      # history slot
+    - cron: "10 12 * * *"     # escalation slot (second video of the day, runs in parallel on its own runner)
     - cron: "30 11 * * *"     # kpi job
   workflow_dispatch:
     inputs:
-      slot: { description: "history | kpi", default: "history" }
+      slot: { description: "history | escalation | kpi", default: "history" }
       dry_run: { description: "true = no YouTube upload", default: "true" }
-concurrency: daily-short
+concurrency: daily-short-${{ github.event.schedule || github.event.inputs.slot }}   # one run per slot; the two slots render in parallel
 permissions: { contents: read }
 jobs:
   make:
@@ -57,7 +58,11 @@ jobs:
         run: |
           SLOT="${{ github.event.inputs.slot }}"
           if [ -z "$SLOT" ]; then
-            if [ "${{ github.event.schedule }}" = "30 11 * * *" ]; then SLOT=kpi; else SLOT=history; fi
+            case "${{ github.event.schedule }}" in
+              "30 11 * * *") SLOT=kpi ;;
+              "10 12 * * *") SLOT=escalation ;;
+              *) SLOT=history ;;
+            esac
           fi
           DRY=""
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY="--dry-run"; fi
