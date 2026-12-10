@@ -16,6 +16,6 @@ jobs:
         run: |
           python3 pipeline/tts_gemini.py samples previews/voices
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
-          git add -f previews/voices/*.mp3 || true
+          git add -f previews/voices/*.wav || true
           git commit -q -m "voice samples" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
