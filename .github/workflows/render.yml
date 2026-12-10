@@ -21,6 +21,7 @@ jobs:
       YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
       YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
       YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - name: YouTube login age (stops early when expired)
@@ -46,6 +47,15 @@ jobs:
           if [ -z "${{ inputs.idx }}" ]; then python pipeline/pick.py check "${{ inputs.slot }}" ${{ inputs.dry == 'true' && '--dry' || '' }} > /dev/null; fi
           if [ "${{ inputs.dry }}" != "true" ]; then python -c "import sys; sys.path.insert(0,'pipeline'); import check_token; check_token.preflight()" > /dev/null; fi
           echo "plan ok"
+      - name: shared narration (made once, every slice reuses it; Kokoro if Gemini is unavailable)
+        working-directory: studio
+        run: |
+          python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" > /dev/null 2>&1 || echo "voice step skipped"
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add -f voice-cache/ 2>/dev/null || true
+          git commit -q -m "voice cache" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+          [ -d voice-cache ] && echo "narration: Gemini" || echo "narration: Kokoro"
 
   shards:
     needs: plan
@@ -183,6 +193,7 @@ jobs:
           cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add memory/ episodes/ || true
+          git rm -r -q --cached voice-cache 2>/dev/null || true
           git add -f logs/ previews/ || true
           git commit -q -m "run update" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
