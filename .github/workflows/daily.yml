@@ -22,9 +22,21 @@ jobs:
       YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
       YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
       YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}   # YYYY-MM-DD of the last login; the Google app is in Testing (token dies after 7 days)
     steps:
       - name: mask the private repo name
         run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - name: YouTube login age (stops early when expired, saves minutes)
+        run: |
+          python3 - <<'PY'
+          import os, datetime as dt, sys
+          d = os.environ.get('YT_TOKEN_DATE', '').strip()
+          if not d: print('::warning::secret YT_TOKEN_DATE is not set; login age unknown'); sys.exit(0)
+          age = (dt.date.today() - dt.date.fromisoformat(d)).days
+          if age >= 7: print(f'::error::YouTube login is {age} days old (expired). Renew it: run scripts/renew_cloud.ps1 on your computer.'); sys.exit(1)
+          if age >= 5: print(f'::warning::YouTube login is {age} days old; renew today (scripts/renew_cloud.ps1).')
+          else: print(f'login age {age} days: ok')
+          PY
       - uses: actions/checkout@v4
         with:
           repository: ${{ secrets.STUDIO_REPO }}
