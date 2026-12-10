@@ -1,0 +1,30 @@
+# PUBLIC runner repo: .github/workflows/fetch-photos.yml. Fetches public-domain photos from Wikimedia Commons into the private repo (assets/photos).
+# mode=search: writes candidate list to private logs/. mode=get: saves one photo. Public log shows only a count.
+name: fetch-photos
+on:
+  workflow_dispatch:
+    inputs:
+      mode: { description: "search or get", default: "search" }
+      arg1: { description: "search: query / get: key", default: "" }
+      arg2: { description: "get: Commons file title (File:...)", default: "" }
+permissions: { contents: read }
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pillow
+      - working-directory: studio
+        env: { MODE: "${{ github.event.inputs.mode }}", A1: "${{ github.event.inputs.arg1 }}", A2: "${{ github.event.inputs.arg2 }}" }
+        run: |
+          if [ "$MODE" = search ]; then python pipeline/fetch_photo.py search "$A1" >/dev/null; else python pipeline/fetch_photo.py get "$A1" "$A2" >/dev/null; fi
+          echo "done: $MODE"
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add -f logs/ assets/photos/ || true
+          git commit -q -m "photos" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
