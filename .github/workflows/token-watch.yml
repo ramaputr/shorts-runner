@@ -1,0 +1,31 @@
+# PUBLIC runner repo: .github/workflows/token-watch.yml. Daily: reads the age of the YouTube login and tests it, writes memory/token_status.json in the PRIVATE repo
+# (the Claude reminder task reads it and tells the owner at day 5 and day 6, before the login dies at day 7). Fails (GitHub emails you) from day 5.
+name: token-watch
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - working-directory: studio
+        run: |
+          python pipeline/check_token.py write > /dev/null 2>&1 || true
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/token_status.json || true; git commit -q -m "token status" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
+          python3 -c "import json;d=json.load(open('memory/token_status.json'));print('token',d['state'],'age',d['age_days']);import sys;sys.exit(1 if d['renew_now'] else 0)"

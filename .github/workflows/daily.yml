@@ -18,6 +18,7 @@ jobs:
     outputs:
       slot: ${{ steps.s.outputs.slot }}
       dry: ${{ steps.s.outputs.dry }}
+      stock: ${{ steps.st.outputs.stock }}
     steps:
       - id: s
         run: |
@@ -32,12 +33,64 @@ jobs:
           DRY=false; if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY=true; fi
           echo "slot=$SLOT" >> "$GITHUB_OUTPUT"; echo "dry=$DRY" >> "$GITHUB_OUTPUT"
           echo "slot=$SLOT dry=$DRY"
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        if: steps.s.outputs.slot != 'kpi' && steps.s.outputs.dry != 'true'
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - id: st
+        name: stocked film waiting? (hash only; names stay private)
+        run: |
+          H=""
+          if [ -d studio ]; then H=$(python3 - <<'PY'
+          import glob, json, hashlib
+          fs = sorted(glob.glob("studio/episodes/stock/${{ steps.s.outputs.slot }}/*.json"))
+          print(hashlib.sha1(json.load(open(fs[0], encoding="utf-8-sig"))["id"].encode()).hexdigest()[:8] if fs else "")
+          PY
+          ); fi
+          echo "stock=$H" >> "$GITHUB_OUTPUT"; [ -n "$H" ] && echo "stock waiting" || echo "no stock: render live"
   video:
     needs: pick
-    if: needs.pick.outputs.slot != 'kpi'
+    if: needs.pick.outputs.slot != 'kpi' && needs.pick.outputs.stock == ''
     uses: ./.github/workflows/render.yml
     with: { slot: "${{ needs.pick.outputs.slot }}", dry: "${{ needs.pick.outputs.dry }}" }
     secrets: inherit
+  upload:
+    needs: pick
+    if: needs.pick.outputs.slot != 'kpi' && needs.pick.outputs.stock != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions: { contents: read, actions: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+      KEY: ${{ secrets.STUDIO_TOKEN }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - name: fetch the stocked film, upload and schedule it (output kept out of this public log)
+        working-directory: studio
+        run: |
+          H="${{ needs.pick.outputs.stock }}"; SLOT="${{ needs.pick.outputs.slot }}"
+          AID=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=stock-$H" --jq '.artifacts[0].id')
+          [ -n "$AID" ] && [ "$AID" != null ] || { echo "stock artifact missing or expired"; exit 1; }
+          gh api "repos/${{ github.repository }}/actions/artifacts/$AID/zip" > ../stock.zip && unzip -q -o ../stock.zip -d ../stockdir
+          mkdir -p out/stock logs; openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in ../stockdir/stock.enc -out out/stock/final.mp4
+          F=$(python pipeline/pick.py find "$H")
+          set +e
+          python pipeline/run.py "$SLOT" --episode "$F" --from-stock out/stock/final.mp4 > logs/last-run-upload.log 2>&1; CODE=$?
+          echo "upload $SLOT exit=$CODE (details: logs/ in the private repo)"
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/ episodes/ || true; git add -f logs/ || true; git commit -q -m "upload from stock" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
+          [ $CODE -eq 0 ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$AID" > /dev/null
+          exit $CODE
   kpi:
     needs: pick
     if: needs.pick.outputs.slot == 'kpi'
@@ -59,8 +112,9 @@ jobs:
         run: |
           mkdir -p logs; set +e
           python pipeline/kpi.py > logs/last-run.log 2>&1; CODE=$?
+          if [ "$(date -u +%u)" = 1 ]; then python pipeline/insight.py report >> logs/last-run.log 2>&1; fi
           echo "kpi exit=$CODE"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
-          git add memory/ || true; git add -f logs/ || true; git commit -q -m "kpi update" || true
+          git add memory/ reports/ || true; git add -f logs/ || true; git commit -q -m "kpi update" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
           exit $CODE

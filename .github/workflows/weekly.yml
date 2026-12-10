@@ -1,0 +1,42 @@
+# PUBLIC runner repo: .github/workflows/weekly.yml. Monday 12:00 UTC: renders the week's films (every episode that passed the visual review, max 7 per slot)
+# as encrypted stock; daily.yml then uploads 2 a day (YouTube allows ~6 uploads per day). Public logs show only 8-character hashes and counts.
+name: weekly-production
+on:
+  schedule:
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: weekly-production
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      h: ${{ steps.l.outputs.h }}
+      e: ${{ steps.l.outputs.e }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - id: l
+        working-directory: studio
+        run: |
+          J() { python3 -c "import json,sys;print(json.dumps(sys.argv[1].split()))" "$1"; }
+          echo "h=$(J "$(python pipeline/pick.py approved history)")" >> "$GITHUB_OUTPUT"
+          echo "e=$(J "$(python pipeline/pick.py approved escalation)")" >> "$GITHUB_OUTPUT"
+  history:
+    needs: list
+    if: needs.list.outputs.h != '[]'
+    strategy: { max-parallel: 1, fail-fast: false, matrix: { ep: "${{ fromJSON(needs.list.outputs.h) }}" } }
+    uses: ./.github/workflows/render.yml
+    with: { slot: "history", dry: "false", stock: "true", ep: "${{ matrix.ep }}" }
+    secrets: inherit
+  escalation:
+    needs: list
+    if: needs.list.outputs.e != '[]'
+    strategy: { max-parallel: 1, fail-fast: false, matrix: { ep: "${{ fromJSON(needs.list.outputs.e) }}" } }
+    uses: ./.github/workflows/render.yml
+    with: { slot: "escalation", dry: "false", stock: "true", ep: "${{ matrix.ep }}" }
+    secrets: inherit

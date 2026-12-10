@@ -9,6 +9,8 @@ on:
       slot: { type: string, required: true }
       dry: { type: string, default: "true" }       # "true" = no YouTube upload
       idx: { type: string, default: "" }           # preview mode: index of the queued episode (empty = next in the slot's queue)
+      ep: { type: string, default: "" }            # weekly production: 8-character hash of the episode (the public log never shows names)
+      stock: { type: string, default: "false" }    # "true" = render + QC, keep the film as an encrypted stock artifact, upload later
 permissions: { contents: read }
 env:
   LIB: /home/runner/lemo-opuscar
@@ -25,7 +27,7 @@ jobs:
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - name: YouTube login age (stops early when expired)
-        if: inputs.dry != 'true'
+        if: inputs.dry != 'true' && inputs.stock != 'true'
         run: |
           python3 - <<'PY'
           import os, datetime as dt, sys
@@ -44,13 +46,13 @@ jobs:
       - name: early checks (queue, gate, visual review, YouTube login)
         working-directory: studio
         run: |
-          if [ -z "${{ inputs.idx }}" ]; then python pipeline/pick.py check "${{ inputs.slot }}" ${{ inputs.dry == 'true' && '--dry' || '' }} > /dev/null; fi
-          if [ "${{ inputs.dry }}" != "true" ]; then python -c "import sys; sys.path.insert(0,'pipeline'); import check_token; check_token.preflight()" > /dev/null; fi
+          if [ -z "${{ inputs.idx }}" ] && [ -z "${{ inputs.ep }}" ]; then python pipeline/pick.py check "${{ inputs.slot }}" ${{ inputs.dry == 'true' && '--dry' || '' }} > /dev/null; fi
+          if [ "${{ inputs.dry }}" != "true" ] && [ "${{ inputs.stock }}" != "true" ]; then python -c "import sys; sys.path.insert(0,'pipeline'); import check_token; check_token.preflight()" > /dev/null; fi
           echo "plan ok"
       - name: shared narration (made once, every slice reuses it; Kokoro if Gemini is unavailable)
         working-directory: studio
         run: |
-          python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" > /dev/null 2>&1 || echo "voice step skipped"
+          python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" "${{ inputs.ep }}" > /dev/null 2>&1 || echo "voice step skipped"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add -f voice-cache/ 2>/dev/null || true
           git commit -q -m "voice cache" || true
@@ -92,9 +94,10 @@ jobs:
           mkdir -p logs sh
           EP=""
           if [ -n "${{ inputs.idx }}" ]; then EP="--episode $(python pipeline/pick.py preview ${{ inputs.idx }})"; fi
+          if [ -n "${{ inputs.ep }}" ]; then EP="--episode $(python pipeline/pick.py find ${{ inputs.ep }})"; fi
           SLOT="${{ inputs.slot }}"
-          if [ -n "${{ inputs.idx }}" ]; then SLOT=$(echo "${EP#--episode }" | cut -d/ -f3); fi
-          LOG="logs/shard-${{ inputs.slot }}${{ inputs.idx }}-${{ matrix.shard }}.log"
+          if [ -n "$EP" ]; then SLOT=$(echo "${EP#--episode }" | cut -d/ -f3); fi
+          LOG="logs/shard-${{ inputs.slot }}${{ inputs.idx }}${{ inputs.ep }}-${{ matrix.shard }}.log"
           set +e
           ( while sleep 300; do P=$(grep -E '^w[0-9]+ [0-9]+/[0-9]+ ' "$LOG" 2>/dev/null | tail -n 1); echo "alive $(date -u +%H:%M) ${P:-preparing}"; done ) &
           HB=$!
@@ -107,7 +110,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.run.outputs.code == '0'
         with:
-          name: seg-${{ github.run_id }}-${{ inputs.slot }}${{ inputs.idx }}-${{ matrix.shard }}
+          name: seg-${{ github.run_id }}-${{ inputs.slot }}${{ inputs.idx }}${{ inputs.ep }}-${{ matrix.shard }}
           path: studio/seg-${{ matrix.shard }}.enc
           retention-days: 1
           compression-level: 0
@@ -165,7 +168,7 @@ jobs:
       - run: sh "$LIB/tools/fetch.sh" hdri
       - uses: actions/download-artifact@v4
         with:
-          pattern: seg-${{ github.run_id }}-${{ inputs.slot }}${{ inputs.idx }}-*
+          pattern: seg-${{ github.run_id }}-${{ inputs.slot }}${{ inputs.idx }}${{ inputs.ep }}-*
           path: encrypted
           merge-multiple: true
       - name: join slices, mix, QC, upload (output kept out of this public log)
@@ -178,13 +181,23 @@ jobs:
           export SHARD_DIR="$GITHUB_WORKSPACE/shards"
           EP=""; SLOT="${{ inputs.slot }}"
           if [ -n "${{ inputs.idx }}" ]; then F=$(python pipeline/pick.py preview ${{ inputs.idx }}); EP="--episode $F"; SLOT=$(echo "$F" | cut -d/ -f3); fi
+          if [ -n "${{ inputs.ep }}" ]; then F=$(python pipeline/pick.py find ${{ inputs.ep }}); EP="--episode $F"; SLOT=$(echo "$F" | cut -d/ -f3); fi
           DRY=""; if [ "${{ inputs.dry }}" = "true" ]; then DRY="--dry-run"; fi
+          if [ "${{ inputs.stock }}" = "true" ]; then DRY="--stock"; fi
           set +e
-          python pipeline/run.py "$SLOT" $DRY $EP > logs/last-run${{ inputs.idx }}.log 2>&1
+          python pipeline/run.py "$SLOT" $DRY $EP > logs/last-run${{ inputs.idx }}${{ inputs.ep }}.log 2>&1
           CODE=$?
+          if [ "${{ inputs.stock }}" = "true" ] && [ $CODE -eq 0 ]; then openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEY -in out/stock/final.mp4 -out "$GITHUB_WORKSPACE/stock.enc" || CODE=1; fi
           if [ -n "${{ inputs.idx }}" ]; then ID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1],encoding='utf-8-sig'))['id'])" "${EP#--episode }"); cp -f "out/qc/$ID.jpg" "previews/$ID.jpg" 2>/dev/null || true; fi
           echo "slot=${{ inputs.slot }}${{ inputs.idx }} dry=${{ inputs.dry }} exit=$CODE (details: logs/ in the private repo)"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.run.outputs.code == '0' && inputs.stock == 'true'
+        with:
+          name: stock-${{ inputs.ep }}
+          path: stock.enc
+          retention-days: 14
+          compression-level: 0
       - name: save memory, queue, previews and logs back to the PRIVATE repo
         if: always()
         working-directory: studio
