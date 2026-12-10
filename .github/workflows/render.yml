@@ -1,0 +1,166 @@
+# PUBLIC runner repo: reusable workflow (.github/workflows/render.yml). Renders ONE film on 8 machines in parallel (frames split into 8 slices; same
+# frames, same encoder settings, joined losslessly), then one job mixes, runs QC and uploads. Nothing from the private repo is printed here:
+# pipeline output goes to files committed back to the PRIVATE repo, and the video slices travel between jobs only as AES-256 encrypted artifacts
+# (passphrase = secret STUDIO_TOKEN), so the public cannot read them. Artifact/job names contain only numbers.
+name: render
+on:
+  workflow_call:
+    inputs:
+      slot: { type: string, required: true }
+      dry: { type: string, default: "true" }       # "true" = no YouTube upload
+      idx: { type: string, default: "" }           # preview mode: index of the queued episode (empty = next in the slot's queue)
+permissions: { contents: read }
+env:
+  LIB: /home/runner/lemo-opuscar
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - name: YouTube login age (stops early when expired)
+        if: inputs.dry != 'true'
+        run: |
+          python3 - <<'PY'
+          import os, datetime as dt, sys
+          d = os.environ.get('YT_TOKEN_DATE', '').strip()
+          if not d: print('::warning::secret YT_TOKEN_DATE is not set; login age unknown'); sys.exit(0)
+          age = (dt.date.today() - dt.date.fromisoformat(d)).days
+          if age >= 7: print(f'::error::YouTube login is {age} days old (expired). Renew it: run scripts/renew_cloud.ps1 on your computer.'); sys.exit(1)
+          if age >= 5: print(f'::warning::YouTube login is {age} days old; renew today (scripts/renew_cloud.ps1).')
+          else: print(f'login age {age} days: ok')
+          PY
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - name: early checks (queue, gate, visual review, YouTube login)
+        working-directory: studio
+        run: |
+          if [ -z "${{ inputs.idx }}" ]; then python pipeline/pick.py check "${{ inputs.slot }}" ${{ inputs.dry == 'true' && '--dry' || '' }} > /dev/null; fi
+          if [ "${{ inputs.dry }}" != "true" ]; then python -c "import sys; sys.path.insert(0,'pipeline'); import check_token; check_token.preflight()" > /dev/null; fi
+          echo "plan ok"
+
+  shards:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: true
+      matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7] }
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - run: pip install -r studio/requirements.txt
+      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
+      - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
+      - run: sh "$LIB/tools/fetch.sh" hdri
+      - name: render slice ${{ matrix.shard }} of 8 (output kept out of this public log)
+        id: run
+        working-directory: studio
+        env: { KEY: "${{ secrets.STUDIO_TOKEN }}" }
+        run: |
+          mkdir -p logs sh
+          EP=""
+          if [ -n "${{ inputs.idx }}" ]; then EP="--episode $(python pipeline/pick.py preview ${{ inputs.idx }})"; fi
+          SLOT="${{ inputs.slot }}"
+          if [ -n "${{ inputs.idx }}" ]; then SLOT=$(echo "${EP#--episode }" | cut -d/ -f3); fi
+          LOG="logs/shard-${{ inputs.slot }}${{ inputs.idx }}-${{ matrix.shard }}.log"
+          set +e
+          ( while sleep 300; do P=$(grep -E '^w[0-9]+ [0-9]+/[0-9]+ ' "$LOG" 2>/dev/null | tail -n 1); echo "alive $(date -u +%H:%M) ${P:-preparing}"; done ) &
+          HB=$!
+          python pipeline/shard.py render "$SLOT" ${{ matrix.shard }} 8 sh $EP > "$LOG" 2>&1
+          CODE=$?
+          kill $HB 2>/dev/null
+          if [ $CODE -eq 0 ]; then tar cf - -C sh . | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEY -out seg-${{ matrix.shard }}.enc; fi
+          echo "slice ${{ matrix.shard }} exit=$CODE (details: logs/ in the private repo)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.run.outputs.code == '0'
+        with:
+          name: seg-${{ github.run_id }}-${{ inputs.slot }}${{ inputs.idx }}-${{ matrix.shard }}
+          path: studio/seg-${{ matrix.shard }}.enc
+          retention-days: 1
+          compression-level: 0
+      - name: save logs to the PRIVATE repo
+        if: always()
+        working-directory: studio
+        run: |
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add -f logs/ || true
+          git commit -q -m "shard log" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+      - name: fail the job if the render failed
+        if: steps.run.outputs.code != '0'
+        run: exit 1
+
+  finish:
+    needs: shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - run: pip install -r studio/requirements.txt
+      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
+      - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
+      - run: sh "$LIB/tools/fetch.sh" hdri
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: seg-${{ github.run_id }}-${{ inputs.slot }}${{ inputs.idx }}-*
+          path: encrypted
+          merge-multiple: true
+      - name: join slices, mix, QC, upload (output kept out of this public log)
+        id: run
+        working-directory: studio
+        env: { KEY: "${{ secrets.STUDIO_TOKEN }}" }
+        run: |
+          mkdir -p logs previews "$GITHUB_WORKSPACE/shards"
+          for f in "$GITHUB_WORKSPACE"/encrypted/seg-*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in "$f" | tar xf - -C "$GITHUB_WORKSPACE/shards"; done
+          export SHARD_DIR="$GITHUB_WORKSPACE/shards"
+          EP=""; SLOT="${{ inputs.slot }}"
+          if [ -n "${{ inputs.idx }}" ]; then F=$(python pipeline/pick.py preview ${{ inputs.idx }}); EP="--episode $F"; SLOT=$(echo "$F" | cut -d/ -f3); fi
+          DRY=""; if [ "${{ inputs.dry }}" = "true" ]; then DRY="--dry-run"; fi
+          set +e
+          python pipeline/run.py "$SLOT" $DRY $EP > logs/last-run${{ inputs.idx }}.log 2>&1
+          CODE=$?
+          if [ -n "${{ inputs.idx }}" ]; then ID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1],encoding='utf-8-sig'))['id'])" "${EP#--episode }"); cp -f "out/qc/$ID.jpg" "previews/$ID.jpg" 2>/dev/null || true; fi
+          echo "slot=${{ inputs.slot }}${{ inputs.idx }} dry=${{ inputs.dry }} exit=$CODE (details: logs/ in the private repo)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - name: save memory, queue, previews and logs back to the PRIVATE repo
+        if: always()
+        working-directory: studio
+        run: |
+          D=$(date -u +%F); mkdir -p logs/$D
+          cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/ episodes/ || true
+          git add -f logs/ previews/ || true
+          git commit -q -m "run update" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+      - name: fail the job if the pipeline failed
+        if: steps.run.outputs.code != '0'
+        run: exit 1

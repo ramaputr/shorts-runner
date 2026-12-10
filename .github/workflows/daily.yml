@@ -1,60 +1,25 @@
-# PUBLIC runner repo: this is the ONLY file it needs (put it at .github/workflows/daily.yml).
-# The code, scripts and episode queue stay in the PRIVATE studio repo, named by the secret STUDIO_REPO.
-# Public repo => free unlimited minutes and 4-core runners. Nothing from the private repo is printed here:
-# pipeline output goes to a file that is committed back to the PRIVATE repo (logs/), and no artifact is uploaded.
+# PUBLIC runner repo: .github/workflows/daily.yml. The code, scripts and episode queue stay in the PRIVATE studio repo (secret STUDIO_REPO).
+# Rendering is done by render.yml (8 machines in parallel). Nothing from the private repo is printed in this public log.
 name: daily-short
 on:
   schedule:
     - cron: "0 12 * * *"      # history slot
-    - cron: "10 12 * * *"     # escalation slot (second video of the day, runs in parallel on its own runner)
+    - cron: "10 12 * * *"     # escalation slot (second video of the day, runs in parallel)
     - cron: "30 11 * * *"     # kpi job
   workflow_dispatch:
     inputs:
       slot: { description: "history | escalation | kpi", default: "history" }
       dry_run: { description: "true = no YouTube upload", default: "true" }
-concurrency: daily-short-${{ github.event.schedule || github.event.inputs.slot }}   # one run per slot; the two slots render in parallel
+concurrency: daily-short-${{ github.event.schedule || github.event.inputs.slot }}   # one run per slot
 permissions: { contents: read }
 jobs:
-  make:
+  pick:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-    env:
-      LIB: /home/runner/lemo-opuscar
-      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}   # YYYY-MM-DD of the last login; the Google app is in Testing (token dies after 7 days)
+    outputs:
+      slot: ${{ steps.s.outputs.slot }}
+      dry: ${{ steps.s.outputs.dry }}
     steps:
-      - name: mask the private repo name
-        run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
-      - name: YouTube login age (stops early when expired, saves minutes)
-        run: |
-          python3 - <<'PY'
-          import os, datetime as dt, sys
-          d = os.environ.get('YT_TOKEN_DATE', '').strip()
-          if not d: print('::warning::secret YT_TOKEN_DATE is not set; login age unknown'); sys.exit(0)
-          age = (dt.date.today() - dt.date.fromisoformat(d)).days
-          if age >= 7: print(f'::error::YouTube login is {age} days old (expired). Renew it: run scripts/renew_cloud.ps1 on your computer.'); sys.exit(1)
-          if age >= 5: print(f'::warning::YouTube login is {age} days old; renew today (scripts/renew_cloud.ps1).')
-          else: print(f'login age {age} days: ok')
-          PY
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ secrets.STUDIO_REPO }}
-          token: ${{ secrets.STUDIO_TOKEN }}
-          path: studio
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
-      - run: pip install -r studio/requirements.txt
-      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
-      - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
-      - run: sh "$LIB/tools/fetch.sh" hdri
-      - name: run (output kept out of this public log)
-        id: run
-        working-directory: studio
+      - id: s
         run: |
           SLOT="${{ github.event.inputs.slot }}"
           if [ -z "$SLOT" ]; then
@@ -64,29 +29,38 @@ jobs:
               *) SLOT=history ;;
             esac
           fi
-          DRY=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY="--dry-run"; fi
-          mkdir -p logs
-          set +e
-          # heartbeat: every 5 min print ONLY the render frame counter (numbers, no script text) so the public log shows it is alive
-          ( while sleep 300; do P=$(grep -E '^w[0-9]+ [0-9]+/[0-9]+ ' logs/last-run.log 2>/dev/null | tail -n 1); echo "alive $(date -u +%H:%M) ${P:-preparing}"; done ) &
-          HB=$!
-          if [ "$SLOT" = "kpi" ]; then python pipeline/kpi.py > logs/last-run.log 2>&1; else python pipeline/run.py "$SLOT" $DRY > logs/last-run.log 2>&1; fi
-          CODE=$?
-          kill $HB 2>/dev/null
-          echo "slot=$SLOT dry=${DRY:-no} exit=$CODE (details: logs/last-run.log in the private repo)"
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
-      - name: save memory, queue and logs back to the PRIVATE repo
-        if: always()
+          DRY=false; if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY=true; fi
+          echo "slot=$SLOT" >> "$GITHUB_OUTPUT"; echo "dry=$DRY" >> "$GITHUB_OUTPUT"
+          echo "slot=$SLOT dry=$DRY"
+  video:
+    needs: pick
+    if: needs.pick.outputs.slot != 'kpi'
+    uses: ./.github/workflows/render.yml
+    with: { slot: "${{ needs.pick.outputs.slot }}", dry: "${{ needs.pick.outputs.dry }}" }
+    secrets: inherit
+  kpi:
+    needs: pick
+    if: needs.pick.outputs.slot == 'kpi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - name: kpi (output kept out of this public log)
         working-directory: studio
         run: |
-          D=$(date -u +%F); mkdir -p logs/$D
-          cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
+          mkdir -p logs; set +e
+          python pipeline/kpi.py > logs/last-run.log 2>&1; CODE=$?
+          echo "kpi exit=$CODE"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
-          git add memory/ episodes/ && git add -f logs/ || true
-          git commit -q -m "run update" || true
-          git pull -q --rebase || true   # the private repo may have moved while we rendered
-          git push -q || git push -q || true
-      - name: fail the job if the pipeline failed
-        if: steps.run.outputs.code != '0'
-        run: exit 1
+          git add memory/ || true; git add -f logs/ || true; git commit -q -m "kpi update" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
+          exit $CODE
