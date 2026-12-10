@@ -1,0 +1,70 @@
+# PUBLIC runner repo: this is the ONLY file it needs (put it at .github/workflows/daily.yml).
+# The code, scripts and episode queue stay in the PRIVATE studio repo, named by the secret STUDIO_REPO.
+# Public repo => free unlimited minutes and 4-core runners. Nothing from the private repo is printed here:
+# pipeline output goes to a file that is committed back to the PRIVATE repo (logs/), and no artifact is uploaded.
+name: daily-short
+on:
+  schedule:
+    - cron: "0 12 * * *"      # history slot
+    - cron: "30 11 * * *"     # kpi job
+  workflow_dispatch:
+    inputs:
+      slot: { description: "history | kpi", default: "history" }
+      dry_run: { description: "true = no YouTube upload", default: "true" }
+concurrency: daily-short
+permissions: { contents: read }
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      LIB: /home/runner/lemo-opuscar
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - name: mask the private repo name
+        run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.STUDIO_REPO }}
+          token: ${{ secrets.STUDIO_TOKEN }}
+          path: studio
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - run: pip install -r studio/requirements.txt
+      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
+      - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
+      - run: sh "$LIB/tools/fetch.sh" hdri
+      - name: run (output kept out of this public log)
+        id: run
+        working-directory: studio
+        run: |
+          SLOT="${{ github.event.inputs.slot }}"
+          if [ -z "$SLOT" ]; then
+            if [ "${{ github.event.schedule }}" = "30 11 * * *" ]; then SLOT=kpi; else SLOT=history; fi
+          fi
+          DRY=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY="--dry-run"; fi
+          mkdir -p logs
+          set +e
+          if [ "$SLOT" = "kpi" ]; then python pipeline/kpi.py > logs/last-run.log 2>&1; else python pipeline/run.py "$SLOT" $DRY > logs/last-run.log 2>&1; fi
+          CODE=$?
+          echo "slot=$SLOT dry=${DRY:-no} exit=$CODE (details: logs/last-run.log in the private repo)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - name: save memory, queue and logs back to the PRIVATE repo
+        if: always()
+        working-directory: studio
+        run: |
+          D=$(date -u +%F); mkdir -p logs/$D
+          cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/ episodes/ && git add -f logs/ || true
+          git commit -q -m "run update" || true
+          git push -q || true
+      - name: fail the job if the pipeline failed
+        if: steps.run.outputs.code != '0'
+        run: exit 1
