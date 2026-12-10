@@ -1,0 +1,29 @@
+# PUBLIC runner repo: .github/workflows/delete-video.yml. Manual: delete one video from the channel (owner-approved replacement). Input is only an id.
+name: delete-video
+on:
+  workflow_dispatch:
+    inputs:
+      video_id: { description: "YouTube video id", required: true }
+permissions: { contents: read }
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - working-directory: studio
+        run: |
+          python pipeline/delete_video.py "${{ github.event.inputs.video_id }}"
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/ || true
+          git commit -q -m "memory update" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
