@@ -124,6 +124,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng
+      - name: ffmpeg 7 (mux.sh refuses older; Ubuntu ships 6.1)
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with: { ffmpeg-version: release }
+      - run: ffmpeg -version | head -1
       - run: pip install -r studio/requirements.txt
       - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
       - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps voice
