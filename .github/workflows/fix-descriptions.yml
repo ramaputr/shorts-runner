@@ -1,0 +1,25 @@
+# PUBLIC runner repo: .github/workflows/fix-descriptions.yml. Removes the sentence "AI-generated animation." from every video description on the channel
+# (manual run). The Altered/synthetic checkbox is not touched. Only a count is printed.
+name: fix-descriptions
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run: { description: "true = only count", default: "true" }
+permissions: { contents: read }
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - working-directory: studio
+        run: python pipeline/fix_descriptions.py ${{ github.event.inputs.dry_run == 'true' && '--dry-run' || '' }}
