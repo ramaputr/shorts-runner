@@ -1,6 +1,9 @@
 # PUBLIC runner repo: .github/workflows/voice-samples.yml. Manual: renders listening samples with Google AI Studio voices into the PRIVATE repo (previews/voices/). Public log shows only a count.
 name: voice-samples
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      voices: { description: "space-separated voice names (empty = default set)", default: "" }
 permissions: { contents: read }
 jobs:
   samples:
@@ -14,7 +17,7 @@ jobs:
         with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
       - working-directory: studio
         run: |
-          python3 pipeline/tts_gemini.py samples previews/voices
+          python3 pipeline/tts_gemini.py samples previews/voices ${{ github.event.inputs.voices }}
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add -f previews/voices/*.wav || true
           git commit -q -m "voice samples" || true
