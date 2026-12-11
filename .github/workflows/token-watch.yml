@@ -1,5 +1,5 @@
-# PUBLIC runner repo: .github/workflows/token-watch.yml. Daily: reads the age of the YouTube login and tests it, writes memory/token_status.json in the PRIVATE repo
-# (the Claude reminder task reads it and tells the owner at day 5 and day 6, before the login dies at day 7). Fails (GitHub emails you) from day 5.
+# PUBLIC runner repo: .github/workflows/token-watch.yml. Daily: tests the YouTube login and writes memory/token_status.json in the PRIVATE repo.
+# The OAuth app is In production (no 7-day limit): this only fails (GitHub emails you) when Google really rejects the login (revoked/expired).
 name: token-watch
 on:
   schedule:
