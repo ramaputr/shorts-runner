@@ -5,6 +5,8 @@ on:
   schedule:
     - cron: "0 15 * * 0"
   workflow_dispatch:
+    inputs:
+      only: { description: "preview just this episode (8-char hash); empty = every episode without a preview", default: "" }
 permissions: { contents: read }
 concurrency: preview-episodes
 jobs:
@@ -25,7 +27,9 @@ jobs:
         run: |
           N=$(python pipeline/pick.py todo)
           echo "n=$N" >> "$GITHUB_OUTPUT"
-          echo "idx=$(python3 -c "import json,sys;print(json.dumps(sys.argv[1].split()))" "$(python pipeline/pick.py todohash)")" >> "$GITHUB_OUTPUT"
+          LIST="$(python pipeline/pick.py todohash)"
+          if [ -n "${{ inputs.only }}" ]; then case " $LIST " in *" ${{ inputs.only }} "*) LIST="${{ inputs.only }}";; *) LIST="";; esac; N=$(echo $LIST | wc -w); echo "n=$N" >> "$GITHUB_OUTPUT"; fi
+          echo "idx=$(python3 -c "import json,sys;print(json.dumps(sys.argv[1].split()))" "$LIST")" >> "$GITHUB_OUTPUT"
           echo "episodes to preview: $N"
   preview:
     needs: list
