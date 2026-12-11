@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       voices: { description: "space-separated voice names (empty = default set)", default: "" }
+      model: { description: "TTS model to test (empty = pipeline default order)", default: "" }
 permissions: { contents: read }
 jobs:
   samples:
@@ -11,6 +12,7 @@ jobs:
     timeout-minutes: 15
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_TTS_MODEL: ${{ github.event.inputs.model }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
