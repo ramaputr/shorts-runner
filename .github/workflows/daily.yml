@@ -50,7 +50,7 @@ jobs:
           echo "stock=$H" >> "$GITHUB_OUTPUT"; [ -n "$H" ] && echo "stock waiting" || echo "no stock: render live"
   video:
     needs: pick
-    if: needs.pick.outputs.slot != 'kpi' && needs.pick.outputs.stock == ''
+    if: needs.pick.outputs.slot != 'kpi' && needs.pick.outputs.stock == '' && github.event_name != 'schedule'   # a scheduled run only uploads stock; films are made by weekly.yml (no surprise live render that would eat episodes and narration quota)
     uses: ./.github/workflows/render.yml
     with: { slot: "${{ needs.pick.outputs.slot }}", dry: "${{ needs.pick.outputs.dry }}" }
     secrets: inherit
