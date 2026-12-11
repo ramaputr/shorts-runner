@@ -52,12 +52,12 @@ jobs:
       - name: shared narration (made once, every slice reuses it; Kokoro if Gemini is unavailable)
         working-directory: studio
         run: |
-          python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" "${{ inputs.ep }}" > /dev/null 2>&1 || echo "voice step skipped"
+          python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" "${{ inputs.ep }}" 2>&1 | grep -E "^gemini voice|^voice cache" | cut -c1-60 || echo "voice step skipped"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add -f voice-cache/ 2>/dev/null || true
           git commit -q -m "voice cache" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
-          [ -d voice-cache ] && echo "narration: Gemini" || echo "narration: Kokoro"
+          ls voice-cache/*/dur.json > /dev/null 2>&1 && echo "narration: Gemini" || echo "narration: Kokoro (Gemini unavailable)"
 
   shards:
     needs: plan
