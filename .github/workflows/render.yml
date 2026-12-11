@@ -188,7 +188,7 @@ jobs:
           python pipeline/run.py "$SLOT" $DRY $EP > logs/last-run${{ inputs.idx }}${{ inputs.ep }}.log 2>&1
           CODE=$?
           if [ "${{ inputs.stock }}" = "true" ] && [ $CODE -eq 0 ]; then openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEY -in out/stock/final.mp4 -out "$GITHUB_WORKSPACE/stock.enc" || CODE=1; fi
-          if [ -n "${{ inputs.idx }}" ]; then ID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1],encoding='utf-8-sig'))['id'])" "${EP#--episode }"); cp -f "out/qc/$ID.jpg" "previews/$ID.jpg" 2>/dev/null || true; fi
+          if [ -n "$EP" ] && [ "${{ inputs.dry }}" = "true" ]; then ID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1],encoding='utf-8-sig'))['id'])" "${EP#--episode }"); cp -f "out/qc/$ID.jpg" "previews/$ID.jpg" 2>/dev/null || true; fi
           echo "slot=${{ inputs.slot }}${{ inputs.idx }} dry=${{ inputs.dry }} exit=$CODE (details: logs/ in the private repo)"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4

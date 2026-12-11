@@ -25,7 +25,7 @@ jobs:
         run: |
           N=$(python pipeline/pick.py todo)
           echo "n=$N" >> "$GITHUB_OUTPUT"
-          echo "idx=$(python3 -c "import json,sys;print(json.dumps(list(range(int(sys.argv[1])))))" "$N")" >> "$GITHUB_OUTPUT"
+          echo "idx=$(python3 -c "import json,sys;print(json.dumps(sys.argv[1].split()))" "$(python pipeline/pick.py todohash)")" >> "$GITHUB_OUTPUT"
           echo "episodes to preview: $N"
   preview:
     needs: list
@@ -35,5 +35,5 @@ jobs:
       fail-fast: false
       matrix: { idx: "${{ fromJSON(needs.list.outputs.idx) }}" }
     uses: ./.github/workflows/render.yml
-    with: { slot: "preview", dry: "true", idx: "${{ matrix.idx }}" }
+    with: { slot: "preview", dry: "true", ep: "${{ matrix.idx }}" }
     secrets: inherit
