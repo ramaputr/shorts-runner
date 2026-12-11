@@ -54,7 +54,7 @@ jobs:
         run: |
           ok=0; for t in 1 2 3; do
             if out=$(python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" "${{ inputs.ep }}" 2>&1); then ok=1; fi
-            echo "$out" | grep -E "^gemini voice|^voice cache" | cut -c1-60 || true
+            echo "$out" | grep -E "^gemini voice|^voice cache" | cut -c1-240 || true
             [ "$ok" = "1" ] && break; sleep 90
           done
           [ "$ok" = "1" ] || { echo "narration: Gemini unavailable after 3 tries; stopping (never falls back to the flat voice)"; exit 1; }
