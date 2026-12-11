@@ -1,4 +1,4 @@
-# PUBLIC runner repo: .github/workflows/weekly.yml. Escalation: Monday 12:00 UTC renders the week's films (max 7). History: ONE film a day at 09:00 UTC (after the Gemini quota resets; saves narration quota, skipped while 3+ are already in stock).
+# PUBLIC runner repo: .github/workflows/weekly.yml. Escalation: Monday 12:00 UTC renders the week's films (max 7). History: ONE film a day at 11:00 UTC (18:00 WIB: after the Gemini quota reset and after the Monday login renewal; saves narration quota, skipped while 3+ are already in stock).
 # Manual run: history renders the first approved episode only (set history_max for more).
 # Originally: renders the week's films (every episode that passed the visual review, max 7 per slot)
 # as encrypted stock; daily.yml then uploads 2 a day (YouTube allows ~6 uploads per day). Public logs show only 8-character hashes and counts.
@@ -6,7 +6,7 @@ name: weekly-production
 on:
   schedule:
     - cron: "0 12 * * 1"
-    - cron: "0 9 * * *"
+    - cron: "0 11 * * *"
   workflow_dispatch:
     inputs:
       history_max: { description: "how many approved history episodes to render", default: "1" }
@@ -31,7 +31,7 @@ jobs:
           J() { python3 -c "import json,sys;print(json.dumps(sys.argv[1].split()))" "$1"; }
           H=""; E=""
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ github.event.schedule }}" = "0 9 * * *" ]; then
+            if [ "${{ github.event.schedule }}" = "0 11 * * *" ]; then
               [ "$(python pipeline/pick.py stockcount history)" -lt 3 ] && H="$(python pipeline/pick.py approved history 1)"
             else E="$(python pipeline/pick.py approved escalation)"; fi
           else
