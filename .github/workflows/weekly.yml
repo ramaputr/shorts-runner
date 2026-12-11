@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       history_max: { description: "how many approved history episodes to render", default: "1" }
+      history_only: { description: "render just this approved history episode (8-char hash); empty = first approved", default: "" }
 permissions: { contents: read }
 concurrency: weekly-production
 jobs:
@@ -35,6 +36,7 @@ jobs:
             [ "$(python pipeline/due.py escalation 12)" = "yes" ] && E="$(python pipeline/pick.py approved escalation 1)"
           else
             H="$(python pipeline/pick.py approved history ${{ inputs.history_max || 1 }})"; E="$(python pipeline/pick.py approved escalation)"
+            if [ -n "${{ inputs.history_only }}" ]; then case " $(python pipeline/pick.py approved history 99) " in *" ${{ inputs.history_only }} "*) H="${{ inputs.history_only }}";; *) H="";; esac; fi
           fi
           echo "h=$(J "$H")" >> "$GITHUB_OUTPUT"
           echo "e=$(J "$E")" >> "$GITHUB_OUTPUT"
