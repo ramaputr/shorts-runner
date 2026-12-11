@@ -57,11 +57,11 @@ jobs:
             echo "$out" | grep -E "^gemini voice|^voice cache" | cut -c1-600 || true
             [ "$ok" = "1" ] && break; sleep 90
           done
-          [ "$ok" = "1" ] || { echo "narration: Gemini unavailable after 3 tries; stopping (never falls back to the flat voice)"; exit 1; }
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add -f voice-cache/ 2>/dev/null || true
           git commit -q -m "voice cache" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+          [ "$ok" = "1" ] || { echo "narration: Gemini unavailable after 3 tries; partial narration is kept for the next try; stopping (never falls back to the flat voice)"; exit 1; }
           ls voice-cache/*/dur.json > /dev/null 2>&1 && echo "narration: Gemini" || echo "narration: Kokoro (Gemini unavailable)"
 
   shards:
