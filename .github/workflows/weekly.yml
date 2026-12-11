@@ -53,3 +53,31 @@ jobs:
     uses: ./.github/workflows/render.yml
     with: { slot: "escalation", dry: "false", stock: "true", ep: "${{ matrix.ep }}" }
     secrets: inherit
+  publish:
+    # whatever rendered fine goes up right away and takes the next free slot (the others can fail without leaving a gap behind them); max 5 uploads per run (YouTube allows about 6 a day)
+    needs: [history, escalation]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    permissions: { actions: write, contents: read }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r studio/requirements.txt
+      - name: upload each finished film (one run of daily.yml per film, one after another)
+        working-directory: studio
+        run: |
+          left=5
+          for slot in history escalation; do
+            n=$(python pipeline/pick.py stockcount $slot); echo "$slot stock: $n"
+            while [ "$n" -gt 0 ] && [ "$left" -gt 0 ]; do
+              gh workflow run daily.yml --repo "$GITHUB_REPOSITORY" -f slot=$slot -f dry_run=false
+              sleep 25
+              id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow daily.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+              gh run watch "$id" --repo "$GITHUB_REPOSITORY" --exit-status > /dev/null || { echo "$slot upload run failed"; break; }
+              left=$((left-1)); n=$((n-1)); git pull -q origin main 2>/dev/null || true
+            done
+          done
