@@ -7,6 +7,9 @@ on:
   workflow_call:
     inputs:
       ep: { type: string, required: true }        # 8-character hash of the queued episode
+  workflow_dispatch:                               # manual run (emergency re-render / render outside weekly.yml)
+    inputs:
+      ep: { description: "8-character hash of the queued pause episode", required: true }
 permissions: { contents: read }
 env:
   LIB: /home/runner/lemo-opuscar
