@@ -1,4 +1,4 @@
-# PUBLIC runner repo: .github/workflows/weekly.yml. JUST-IN-TIME production: every 3 h a slot (history / escalation) renders ONE approved film only when its first uncovered publish time is <= 12 h away (pipeline/due.py), so a failed render has several retries and hours to fix before the slot airs. If the publish time shifts, production shifts with it.
+# PUBLIC runner repo: .github/workflows/weekly.yml. JUST-IN-TIME production: every 3 h a slot (history / escalation / pause) renders ONE approved film only when its first uncovered publish time is <= 12 h away (pipeline/due.py), so a failed render has several retries and hours to fix before the slot airs. If the publish time shifts, production shifts with it.
 # Manual run: history renders the first approved episode only (set history_max for more).
 # Originally: renders the week's films (every episode that passed the visual review, max 7 per slot)
 # as encrypted stock; daily.yml then uploads 2 a day (YouTube allows ~6 uploads per day). Public logs show only 8-character hashes and counts.
@@ -9,7 +9,6 @@ on:
   workflow_dispatch:
     inputs:
       history_max: { description: "how many approved history episodes to render", default: "1" }
-      history_only: { description: "render just this approved history episode (8-char hash); empty = first approved", default: "" }
 permissions: { contents: read }
 concurrency: weekly-production
 jobs:
@@ -18,6 +17,7 @@ jobs:
     outputs:
       h: ${{ steps.l.outputs.h }}
       e: ${{ steps.l.outputs.e }}
+      p: ${{ steps.l.outputs.p }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
@@ -29,17 +29,18 @@ jobs:
         working-directory: studio
         run: |
           J() { python3 -c "import json,sys;print(json.dumps(sys.argv[1].split()))" "$1"; }
-          H=""; E=""
+          H=""; E=""; PA=""
           if [ "${{ github.event_name }}" = "schedule" ]; then
             # just-in-time: a slot renders only when its first uncovered publish time is at most 12 h away (retried every 3 h until it is covered)
             [ "$(python pipeline/due.py history 12)" = "yes" ] && H="$(python pipeline/pick.py approved history 1)"
             [ "$(python pipeline/due.py escalation 12)" = "yes" ] && E="$(python pipeline/pick.py approved escalation 1)"
+            [ "$(python pipeline/due.py pause 12)" = "yes" ] && PA="$(python pipeline/pick.py approved pause 1)"
           else
-            H="$(python pipeline/pick.py approved history ${{ inputs.history_max || 1 }})"; E="$(python pipeline/pick.py approved escalation)"
-            if [ -n "${{ inputs.history_only }}" ]; then case " $(python pipeline/pick.py approved history 99) " in *" ${{ inputs.history_only }} "*) H="${{ inputs.history_only }}";; *) H="";; esac; fi
+            H="$(python pipeline/pick.py approved history ${{ inputs.history_max || 1 }})"; E="$(python pipeline/pick.py approved escalation)"; PA="$(python pipeline/pick.py approved pause 1)"
           fi
           echo "h=$(J "$H")" >> "$GITHUB_OUTPUT"
           echo "e=$(J "$E")" >> "$GITHUB_OUTPUT"
+          echo "p=$(J "$PA")" >> "$GITHUB_OUTPUT"
   history:
     needs: list
     if: needs.list.outputs.h != '[]'
@@ -54,9 +55,16 @@ jobs:
     uses: ./.github/workflows/render.yml
     with: { slot: "escalation", dry: "false", stock: "true", ep: "${{ matrix.ep }}" }
     secrets: inherit
+  pause:
+    needs: list
+    if: needs.list.outputs.p != '[]'
+    strategy: { max-parallel: 1, fail-fast: false, matrix: { ep: "${{ fromJSON(needs.list.outputs.p) }}" } }
+    uses: ./.github/workflows/render-pause.yml
+    with: { ep: "${{ matrix.ep }}" }
+    secrets: inherit
   publish:
     # whatever rendered fine goes up right away and takes the next free slot (the others can fail without leaving a gap behind them); max 5 uploads per run (YouTube allows about 6 a day)
-    needs: [history, escalation]
+    needs: [history, escalation, pause]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     permissions: { actions: write, contents: read }
@@ -72,7 +80,7 @@ jobs:
         working-directory: studio
         run: |
           left=5
-          for slot in history escalation; do
+          for slot in history escalation pause; do
             n=$(python pipeline/pick.py stockcount $slot); echo "$slot stock: $n"
             while [ "$n" -gt 0 ] && [ "$left" -gt 0 ]; do
               gh workflow run daily.yml --repo "$GITHUB_REPOSITORY" -f slot=$slot -f dry_run=false

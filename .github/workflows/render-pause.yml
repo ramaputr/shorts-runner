@@ -1,0 +1,71 @@
+# PUBLIC runner repo: reusable workflow (.github/workflows/render-pause.yml). Renders ONE "pause" film (no narration; three.js + procedural audio, software GL) on one
+# 4-core machine (~15-20 min), runs the automatic QC (pipeline/pause_render.py + qc_pause.py + ffprobe QC), keeps the film as an encrypted stock artifact
+# (passphrase = secret STUDIO_TOKEN) and files the episode under episodes/stock/pause/. Upload happens in weekly.yml's publish job. Nothing private is printed here.
+name: render-pause
+on:
+  workflow_call:
+    inputs:
+      ep: { type: string, required: true }        # 8-character hash of the queued episode
+permissions: { contents: read }
+env:
+  LIB: /home/runner/lemo-opuscar
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: apt install (retried)
+        run: |
+          ok=0
+          for i in 1 2 3 4 5; do
+            if sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; then ok=1; break; fi
+            echo "apt attempt $i failed, retrying"; sleep $((i * 20))
+          done
+          [ "$ok" = 1 ]
+      - run: pip install -r studio/requirements.txt
+      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
+      - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps
+      - name: render, QC, encrypt (output kept out of this public log)
+        id: run
+        working-directory: studio
+        env: { KEY: "${{ secrets.STUDIO_TOKEN }}", LEMO_ANGLE: swiftshader }
+        run: |
+          mkdir -p logs out
+          F=$(python pipeline/pick.py find "${{ inputs.ep }}")
+          set +e
+          ( while sleep 300; do echo "alive $(date -u +%H:%M)"; done ) &
+          HB=$!
+          python pipeline/run.py pause --stock --episode "$F" > logs/last-run-pause-${{ inputs.ep }}.log 2>&1
+          CODE=$?
+          kill $HB 2>/dev/null
+          if [ $CODE -eq 0 ]; then openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEY -in out/stock/final.mp4 -out "$GITHUB_WORKSPACE/stock.enc" || CODE=1; fi
+          echo "pause render exit=$CODE (details: logs/ in the private repo)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.run.outputs.code == '0'
+        with:
+          name: stock-${{ inputs.ep }}
+          path: stock.enc
+          retention-days: 14
+          compression-level: 0
+      - name: save memory, queue and logs back to the PRIVATE repo
+        if: always()
+        working-directory: studio
+        run: |
+          D=$(date -u +%F); mkdir -p logs/$D
+          cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/ episodes/ || true
+          git add -f logs/ || true
+          git commit -q -m "pause run update" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+      - name: fail the job if the render failed
+        if: steps.run.outputs.code != '0'
+        run: exit 1
