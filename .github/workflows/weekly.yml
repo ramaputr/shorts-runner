@@ -1,11 +1,12 @@
-# PUBLIC runner repo: .github/workflows/weekly.yml. Planned production: every 3 h a slot (history / escalation / pause) renders ONE approved film when its first uncovered publish time is <= 72 h away (pipeline/due.py), so 3 days are always scheduled. A daily upload cap (3 per rolling 24 h, slots within 12 h exempt) paces uploads to avoid YouTube uploadLimitExceeded.
+# PUBLIC runner repo: .github/workflows/weekly.yml. Planned production: every hour (two cron offsets, because GitHub drops cron runs) a slot (history / escalation / pause) renders ONE approved film when its first uncovered publish time is <= 72 h away (pipeline/due.py), so 3 days are always scheduled. A daily upload cap (3 per rolling 24 h, slots within 12 h exempt) paces uploads to avoid YouTube uploadLimitExceeded.
 # Manual run: history renders the first approved episode only (set history_max for more).
 # Originally: renders the week's films (every episode that passed the visual review, max 7 per slot)
 # as encrypted stock; daily.yml then uploads 2 a day (YouTube allows ~6 uploads per day). Public logs show only 8-character hashes and counts.
 name: weekly-production
 on:
   schedule:
-    - cron: "7 */3 * * *"
+    - cron: "7 * * * *"    # hourly; GitHub drops or delays cron runs, so two offsets give redundancy (safe: concurrency queues, due.py/capacity checks make repeats no-ops)
+    - cron: "37 * * * *"
   workflow_dispatch:
     inputs:
       history_max: { description: "how many approved history episodes to render", default: "1" }
