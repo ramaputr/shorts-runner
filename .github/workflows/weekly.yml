@@ -1,4 +1,4 @@
-# PUBLIC runner repo: .github/workflows/weekly.yml. JUST-IN-TIME production: every 3 h a slot (history / escalation / pause) renders ONE approved film only when its first uncovered publish time is <= 12 h away (pipeline/due.py), so a failed render has several retries and hours to fix before the slot airs. If the publish time shifts, production shifts with it.
+# PUBLIC runner repo: .github/workflows/weekly.yml. Planned production: every 3 h a slot (history / escalation / pause) renders ONE approved film when its first uncovered publish time is <= 72 h away (pipeline/due.py), so 3 days are always scheduled. A daily upload cap (3 per rolling 24 h, slots within 12 h exempt) paces uploads to avoid YouTube uploadLimitExceeded.
 # Manual run: history renders the first approved episode only (set history_max for more).
 # Originally: renders the week's films (every episode that passed the visual review, max 7 per slot)
 # as encrypted stock; daily.yml then uploads 2 a day (YouTube allows ~6 uploads per day). Public logs show only 8-character hashes and counts.
@@ -32,9 +32,9 @@ jobs:
           H=""; E=""; PA=""
           if [ "${{ github.event_name }}" = "schedule" ]; then
             # just-in-time: a slot renders only when its first uncovered publish time is at most 12 h away (retried every 3 h until it is covered)
-            [ "$(python pipeline/due.py history 12)" = "yes" ] && H="$(python pipeline/pick.py approved history 1)"
-            [ "$(python pipeline/due.py escalation 12)" = "yes" ] && E="$(python pipeline/pick.py approved escalation 1)"
-            [ "$(python pipeline/due.py pause 12)" = "yes" ] && PA="$(python pipeline/pick.py approved pause 1)"
+            [ "$(python pipeline/due.py history 72)" = "yes" ] && H="$(python pipeline/pick.py approved history 1)"
+            [ "$(python pipeline/due.py escalation 72)" = "yes" ] && E="$(python pipeline/pick.py approved escalation 1)"
+            [ "$(python pipeline/due.py pause 72)" = "yes" ] && PA="$(python pipeline/pick.py approved pause 1)"
           else
             H="$(python pipeline/pick.py approved history ${{ inputs.history_max || 1 }})"; E="$(python pipeline/pick.py approved escalation)"; PA="$(python pipeline/pick.py approved pause 1)"
           fi
