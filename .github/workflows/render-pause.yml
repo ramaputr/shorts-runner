@@ -1,6 +1,7 @@
-# PUBLIC runner repo: reusable workflow (.github/workflows/render-pause.yml). Renders ONE "pause" film (no narration; three.js + procedural audio, software GL) on one
-# 4-core machine (~15-20 min), runs the automatic QC (pipeline/pause_render.py + qc_pause.py + ffprobe QC), keeps the film as an encrypted stock artifact
-# (passphrase = secret STUDIO_TOKEN) and files the episode under episodes/stock/pause/. Upload happens in weekly.yml's publish job. Nothing private is printed here.
+# PUBLIC runner repo: reusable workflow (.github/workflows/render-pause.yml). Renders ONE "pause" film (no narration; three.js + procedural audio, software GL)
+# on 8 machines in parallel (102 frames each), then one job joins the slices, mixes the music, runs the automatic QC (pipeline/pause_render.py + qc_pause.py + ffprobe QC),
+# keeps the film as an encrypted stock artifact (passphrase = secret STUDIO_TOKEN) and files the episode under episodes/stock/pause/. Upload happens in weekly.yml's publish job.
+# Nothing private is printed here: pipeline output goes to files in the PRIVATE repo; artifact and job names contain only numbers / 8-character hashes.
 name: render-pause
 on:
   workflow_call:
@@ -10,9 +11,12 @@ permissions: { contents: read }
 env:
   LIB: /home/runner/lemo-opuscar
 jobs:
-  render:
+  shards:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7] }
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
@@ -32,21 +36,81 @@ jobs:
       - run: pip install -r studio/requirements.txt
       - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
       - run: sh "$LIB/plugin/skills/lemo-opuscar/scripts/setup.sh" deps
-      - name: render, QC, encrypt (output kept out of this public log)
+      - name: render slice ${{ matrix.shard }} of 8 (output kept out of this public log)
         id: run
         working-directory: studio
         env: { KEY: "${{ secrets.STUDIO_TOKEN }}", LEMO_ANGLE: swiftshader }
         run: |
-          mkdir -p logs out
+          mkdir -p logs sh
           F=$(python pipeline/pick.py find "${{ inputs.ep }}")
+          LOG="logs/pause-shard-${{ inputs.ep }}-${{ matrix.shard }}.log"
           set +e
-          ( while sleep 300; do echo "alive $(date -u +%H:%M)"; done ) &
+          ( while sleep 300; do P=$(grep -E '^w[0-9]+ [0-9]+/[0-9]+ ' "$LOG" 2>/dev/null | tail -n 1); echo "alive $(date -u +%H:%M) ${P:-preparing}"; done ) &
           HB=$!
-          python pipeline/run.py pause --stock --episode "$F" > logs/last-run-pause-${{ inputs.ep }}.log 2>&1
+          python pipeline/pause_render.py shard "$F" ${{ matrix.shard }} 8 sh > "$LOG" 2>&1
           CODE=$?
           kill $HB 2>/dev/null
+          if [ $CODE -eq 0 ]; then tar cf - -C sh . | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEY -out seg-${{ matrix.shard }}.enc; fi
+          echo "slice ${{ matrix.shard }} exit=$CODE (details: logs/ in the private repo)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.run.outputs.code == '0'
+        with:
+          name: pseg-${{ github.run_id }}-${{ inputs.ep }}-${{ matrix.shard }}
+          path: studio/seg-${{ matrix.shard }}.enc
+          retention-days: 1
+          compression-level: 0
+      - name: save logs to the PRIVATE repo
+        if: always()
+        working-directory: studio
+        run: |
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add -f logs/ || true
+          git commit -q -m "pause shard log" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
+      - name: fail the job if the render failed
+        if: steps.run.outputs.code != '0'
+        run: exit 1
+
+  finish:
+    needs: shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: apt install (retried)
+        run: |
+          ok=0
+          for i in 1 2 3 4 5; do
+            if sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; then ok=1; break; fi
+            echo "apt attempt $i failed, retrying"; sleep $((i * 20))
+          done
+          [ "$ok" = 1 ]
+      - run: pip install -r studio/requirements.txt
+      - run: git clone --depth 1 https://github.com/lemomo-ai/lemo-opuscar.git "$LIB"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pseg-${{ github.run_id }}-${{ inputs.ep }}-*
+          path: encrypted
+          merge-multiple: true
+      - name: join slices, music, mix, QC, encrypt (output kept out of this public log)
+        id: run
+        working-directory: studio
+        env: { KEY: "${{ secrets.STUDIO_TOKEN }}" }
+        run: |
+          mkdir -p logs out "$GITHUB_WORKSPACE/shards"
+          for f in "$GITHUB_WORKSPACE"/encrypted/seg-*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in "$f" | tar xf - -C "$GITHUB_WORKSPACE/shards"; done
+          export SHARD_DIR="$GITHUB_WORKSPACE/shards"
+          F=$(python pipeline/pick.py find "${{ inputs.ep }}")
+          set +e
+          python pipeline/run.py pause --stock --episode "$F" > logs/last-run-pause-${{ inputs.ep }}.log 2>&1
+          CODE=$?
           if [ $CODE -eq 0 ]; then openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEY -in out/stock/final.mp4 -out "$GITHUB_WORKSPACE/stock.enc" || CODE=1; fi
-          echo "pause render exit=$CODE (details: logs/ in the private repo)"
+          echo "pause finish exit=$CODE (details: logs/ in the private repo)"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: steps.run.outputs.code == '0'
@@ -66,6 +130,6 @@ jobs:
           git add -f logs/ || true
           git commit -q -m "pause run update" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
-      - name: fail the job if the render failed
+      - name: fail the job if the pipeline failed
         if: steps.run.outputs.code != '0'
         run: exit 1
