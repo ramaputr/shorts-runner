@@ -91,7 +91,8 @@ jobs:
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           git add memory/ episodes/ || true; git add -f logs/ || true; git commit -q -m "upload from stock" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
-          [ $CODE -eq 0 ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$AID" > /dev/null
+          # keep the stocked film when the upload was only deferred by the daily cap (run.py exits 0 then)
+          [ $CODE -eq 0 ] && ! grep -q "^deferred:" logs/last-run-upload.log && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$AID" > /dev/null
           exit $CODE
   kpi:
     needs: pick
