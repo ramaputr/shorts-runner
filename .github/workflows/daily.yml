@@ -3,9 +3,7 @@
 name: daily-short
 on:
   schedule:
-    - cron: "0 12 * * *"      # history slot
-    - cron: "10 12 * * *"     # escalation slot (second video of the day, runs in parallel)
-    - cron: "30 11 * * *"     # kpi job
+    - cron: "30 11 * * *"     # kpi job only; the channel now markets the Roblox game (roblox.yml). The old slots run by hand only.
   workflow_dispatch:
     inputs:
       slot: { description: "history | escalation | kpi", default: "history" }

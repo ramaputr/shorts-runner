@@ -2,8 +2,6 @@
 # contact sheet previews/<id>.jpg lands in the PRIVATE repo for the Monday review. Only indices and numbers appear in this public log.
 name: preview-episodes
 on:
-  schedule:
-    - cron: "0 15 * * 0"
   workflow_dispatch:
     inputs:
       only: { description: "preview just this episode (8-char hash); empty = every episode without a preview", default: "" }
