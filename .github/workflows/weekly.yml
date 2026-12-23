@@ -4,9 +4,6 @@
 # as encrypted stock; daily.yml then uploads 2 a day (YouTube allows ~6 uploads per day). Public logs show only 8-character hashes and counts.
 name: weekly-production
 on:
-  schedule:
-    - cron: "7 * * * *"    # hourly; GitHub drops or delays cron runs, so two offsets give redundancy (safe: concurrency queues, due.py/capacity checks make repeats no-ops)
-    - cron: "37 * * * *"
   workflow_dispatch:
     inputs:
       history_max: { description: "how many approved history episodes to render", default: "1" }
