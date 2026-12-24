@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: |
-          pip install -q -r studio/requirements.txt faster-whisper
+          pip install -q -r studio/requirements.txt faster-whisper praat-parselmouth
           for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null && break || sleep 10; done
       - working-directory: studio
         run: |
