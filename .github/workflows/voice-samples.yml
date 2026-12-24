@@ -11,16 +11,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_TTS_MODEL: ${{ github.event.inputs.model }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
         with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
       - working-directory: studio
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 pipeline/tts_gemini.py samples previews/voices ${{ github.event.inputs.voices }}
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add -f previews/voices/*.wav || true
           git commit -q -m "voice samples" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done

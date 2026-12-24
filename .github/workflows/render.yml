@@ -18,16 +18,16 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - name: YouTube login age (stops early when expired)
         if: inputs.dry != 'true' && inputs.stock != 'true'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 - <<'PY'
           import os, datetime as dt, sys
@@ -45,12 +45,24 @@ jobs:
       - run: pip install -r studio/requirements.txt
       - name: early checks (queue, gate, visual review, YouTube login)
         working-directory: studio
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ -z "${{ inputs.idx }}" ] && [ -z "${{ inputs.ep }}" ]; then python pipeline/pick.py check "${{ inputs.slot }}" ${{ inputs.dry == 'true' && '--dry' || '' }} > /dev/null; fi
           if [ "${{ inputs.dry }}" != "true" ] && [ "${{ inputs.stock }}" != "true" ]; then python -c "import sys; sys.path.insert(0,'pipeline'); import check_token; check_token.preflight()" > /dev/null; fi
           echo "plan ok"
       - name: shared narration (made once, every slice reuses it; a Gemini slot stops instead of using the flat voice)
         working-directory: studio
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           ok=0; for t in 1 2 3; do
             if out=$(python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" "${{ inputs.ep }}" 2>&1); then ok=1; fi
@@ -58,6 +70,7 @@ jobs:
             [ "$ok" = "1" ] && break; sleep 90
           done
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add -f voice-cache/ 2>/dev/null || true
           git commit -q -m "voice cache" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
@@ -124,6 +137,7 @@ jobs:
         working-directory: studio
         run: |
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add -f logs/ || true
           git commit -q -m "shard log" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
@@ -135,11 +149,6 @@ jobs:
     needs: shards
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
@@ -179,7 +188,7 @@ jobs:
       - name: join slices, mix, QC, upload (output kept out of this public log)
         id: run
         working-directory: studio
-        env: { KEY: "${{ secrets.STUDIO_TOKEN }}" }
+        env: { KEY: "${{ secrets.STUDIO_TOKEN }}", YT_CLIENT_ID: "${{ secrets.YT_CLIENT_ID }}", YT_CLIENT_SECRET: "${{ secrets.YT_CLIENT_SECRET }}", YT_REFRESH_TOKEN: "${{ secrets.YT_REFRESH_TOKEN }}", YT_TOKEN_DATE: "${{ secrets.YT_TOKEN_DATE }}" }
         run: |
           mkdir -p logs previews "$GITHUB_WORKSPACE/shards"
           for f in "$GITHUB_WORKSPACE"/encrypted/seg-*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY -in "$f" | tar xf - -C "$GITHUB_WORKSPACE/shards"; done
@@ -210,6 +219,7 @@ jobs:
           D=$(date -u +%F); mkdir -p logs/$D
           cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add memory/ episodes/ || true
           git add -A -f voice-cache 2>/dev/null || true    # stages only the deletion of this episode's narration (other renders may be running)
           git add -f logs/ previews/ || true

@@ -7,8 +7,6 @@ jobs:
   voice:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
@@ -19,11 +17,14 @@ jobs:
           pip install -q -r studio/requirements.txt faster-whisper praat-parselmouth
           for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null && break || sleep 10; done
       - working-directory: studio
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           mkdir -p logs; set +e
           python pipeline/roblox_talk.py voice > logs/last-run-roblox-voice.log 2>&1; CODE=$?
           echo "exit=$CODE (details: logs/ in the private repo)"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add -f logs/last-run-roblox-voice.log roblox/assets/voice; git add episodes/; git commit -q -m "roblox voice" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
           exit $CODE

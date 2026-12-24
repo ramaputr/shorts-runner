@@ -68,6 +68,7 @@ jobs:
         working-directory: studio
         run: |
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add -f logs/ || true
           git commit -q -m "pause shard log" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep $((RANDOM % 20 + 5)); done
@@ -129,6 +130,7 @@ jobs:
           D=$(date -u +%F); mkdir -p logs/$D
           cp -f out/*/log.json out/*/review.json logs/$D/ 2>/dev/null || true
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add memory/ episodes/ || true
           git add -f logs/ || true
           git commit -q -m "pause run update" || true
