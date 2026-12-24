@@ -18,7 +18,7 @@ jobs:
         with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
       - working-directory: studio
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }},${{ secrets.GEMINI_API_KEY_EXTRA }}"
         run: |
           python3 pipeline/tts_gemini.py samples previews/voices ${{ github.event.inputs.voices }}
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com

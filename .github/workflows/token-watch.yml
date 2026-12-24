@@ -21,7 +21,7 @@ jobs:
         working-directory: studio
         env:
           CHECK_GITHUB: ${{ secrets.STUDIO_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }},${{ secrets.GEMINI_API_KEY_EXTRA }}"
         run: python pipeline/keys.py > /dev/null 2>&1 || true
       - working-directory: studio
         env:
