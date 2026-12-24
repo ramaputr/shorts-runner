@@ -60,11 +60,6 @@ jobs:
     permissions: { contents: read, actions: write }
     env:
       GH_TOKEN: ${{ github.token }}
-      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-      YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
-      KEY: ${{ secrets.STUDIO_TOKEN }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
@@ -76,6 +71,12 @@ jobs:
         run: for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break || sleep 10; done
       - name: fetch the stocked film, upload and schedule it (output kept out of this public log)
         working-directory: studio
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
+          KEY: ${{ secrets.STUDIO_TOKEN }}
         run: |
           H="${{ needs.pick.outputs.stock }}"; SLOT="${{ needs.pick.outputs.slot }}"
           AID=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=stock-$H" --jq '.artifacts[0].id')
@@ -87,6 +88,7 @@ jobs:
           python pipeline/run.py "$SLOT" --episode "$F" --from-stock out/stock/final.mp4 > logs/last-run-upload.log 2>&1; CODE=$?
           echo "upload $SLOT exit=$CODE (details: logs/ in the private repo)"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add memory/ episodes/ || true; git add -f logs/ || true; git commit -q -m "upload from stock" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
           # keep the stocked film when the upload was only deferred by the daily cap (run.py exits 0 then)
@@ -97,10 +99,6 @@ jobs:
     if: needs.pick.outputs.slot == 'kpi'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
     steps:
       - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
       - uses: actions/checkout@v4
@@ -110,12 +108,17 @@ jobs:
       - run: pip install -r studio/requirements.txt
       - name: kpi (output kept out of this public log)
         working-directory: studio
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: |
           mkdir -p logs; set +e
           python pipeline/kpi.py > logs/last-run.log 2>&1; CODE=$?
           if [ "$(date -u +%u)" = 1 ]; then python pipeline/insight.py report >> logs/last-run.log 2>&1; fi
           echo "kpi exit=$CODE"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
           git add memory/ reports/ || true; git add -f logs/ || true; git commit -q -m "kpi update" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
           exit $CODE
