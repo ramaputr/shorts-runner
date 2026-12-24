@@ -6,7 +6,7 @@ concurrency: roblox-voice
 jobs:
   voice:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
@@ -15,7 +15,9 @@ jobs:
         with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -q -r studio/requirements.txt
+      - run: |
+          pip install -q -r studio/requirements.txt faster-whisper
+          for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null && break || sleep 10; done
       - working-directory: studio
         run: |
           mkdir -p logs; set +e
