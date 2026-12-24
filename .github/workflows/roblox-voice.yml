@@ -22,7 +22,7 @@ jobs:
           for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null && break || sleep 10; done
       - working-directory: studio
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }},${{ secrets.GEMINI_API_KEY_EXTRA }}"
         run: |
           mkdir -p logs; set +e
           python pipeline/roblox_talk.py voice > logs/last-run-roblox-voice.log 2>&1; CODE=$?

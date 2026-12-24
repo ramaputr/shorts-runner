@@ -27,7 +27,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }},${{ secrets.GEMINI_API_KEY_EXTRA }}"
         run: |
           python3 - <<'PY'
           import os, datetime as dt, sys
@@ -50,7 +50,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }},${{ secrets.GEMINI_API_KEY_EXTRA }}"
         run: |
           if [ -z "${{ inputs.idx }}" ] && [ -z "${{ inputs.ep }}" ]; then python pipeline/pick.py check "${{ inputs.slot }}" ${{ inputs.dry == 'true' && '--dry' || '' }} > /dev/null; fi
           if [ "${{ inputs.dry }}" != "true" ] && [ "${{ inputs.stock }}" != "true" ]; then python -c "import sys; sys.path.insert(0,'pipeline'); import check_token; check_token.preflight()" > /dev/null; fi
@@ -62,7 +62,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           YT_TOKEN_DATE: ${{ secrets.YT_TOKEN_DATE }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }},${{ secrets.GEMINI_API_KEY_EXTRA }}"
         run: |
           ok=0; for t in 1 2 3; do
             if out=$(python pipeline/pick.py voice "${{ inputs.slot }}" "${{ inputs.idx }}" "${{ inputs.ep }}" 2>&1); then ok=1; fi
