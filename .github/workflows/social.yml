@@ -1,0 +1,47 @@
+# PUBLIC runner repo: .github/workflows/social.yml. Sends the finished marketing films to the other platforms through Buffer (pipeline/social.py in the
+# private repo). Without the secret BUFFER_API_KEY it does nothing. Separate from the YouTube job, so a problem here never touches YouTube.
+name: social
+on:
+  schedule:
+    - cron: "3 * * * *"
+    - cron: "33 * * * *"
+  workflow_dispatch:
+    inputs:
+      job: { description: "go | dry", default: "go" }
+permissions: { contents: read }
+concurrency: social
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JOB: ${{ github.event.inputs.job || 'go' }}
+      BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - id: due
+        working-directory: studio
+        run: |
+          N=$(python pipeline/social.py due)
+          echo "n=$N" >> "$GITHUB_OUTPUT"; echo "waiting: $N"
+      - if: steps.due.outputs.n != '0'
+        run: |
+          pip install -q -r studio/requirements.txt opencv-python-headless
+          for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null && break || sleep 10; done
+      - name: post to the other platforms (output kept out of this public log)
+        if: steps.due.outputs.n != '0'
+        working-directory: studio
+        run: |
+          mkdir -p logs; set +e
+          case "$JOB" in dry) A="go --dry-run" ;; *) A=go ;; esac
+          python pipeline/social.py $A > logs/last-run-social.log 2>&1; CODE=$?
+          echo "$JOB exit=$CODE (details: logs/ in the private repo)"
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          git add memory/social.json || true; git add -f logs/ || true; git commit -q -m "social: $JOB" || true
+          OK=1; for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && OK=0 && break || sleep 10; done
+          [ $OK -eq 0 ] || { echo "the record could not be saved"; exit 1; }
+          exit $CODE
