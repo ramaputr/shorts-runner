@@ -55,3 +55,18 @@ jobs:
           OK=1; for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && OK=0 && break || sleep 10; done
           [ $OK -eq 0 ] || { echo "the record could not be saved"; exit 1; }
           exit $CODE
+      - name: hourly numbers for the Monday report (kept out of this public log; can never fail the upload)
+        if: always()
+        working-directory: studio
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          git pull -q --rebase || true
+          pip install -q requests google-api-python-client google-auth > /dev/null 2>&1; mkdir -p logs
+          python pipeline/report_data.py hourly > logs/last-run-hourly.log 2>&1 || true
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py > /dev/null || rm -rf logs
+          git add memory/report || true; git add -f logs/ || true; git commit -q -m "hourly numbers" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done; true

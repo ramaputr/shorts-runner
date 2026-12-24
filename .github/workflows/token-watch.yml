@@ -17,6 +17,12 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r studio/requirements.txt
+      - name: until when do the keys work (dates and yes/no go to the private repo; nothing is printed here)
+        working-directory: studio
+        env:
+          CHECK_GITHUB: ${{ secrets.STUDIO_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python pipeline/keys.py > /dev/null 2>&1 || true
       - working-directory: studio
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -27,6 +33,6 @@ jobs:
           python pipeline/check_token.py write > /dev/null 2>&1 || true
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           python3 pipeline/leak_check.py || rm -rf logs
-          git add memory/token_status.json || true; git commit -q -m "token status" || true
+          git add memory/token_status.json memory/keys.json || true; git commit -q -m "token status" || true
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
           python3 -c "import json;d=json.load(open('memory/token_status.json'));print('token',d['state'],'age',d['age_days']);import sys;sys.exit(1 if d['renew_now'] else 0)"
