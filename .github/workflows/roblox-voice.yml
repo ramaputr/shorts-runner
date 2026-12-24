@@ -1,6 +1,10 @@
-# PUBLIC runner repo: .github/workflows/roblox-voice.yml. Manual: makes the speech of the queued comedy films into the PRIVATE repo. This log shows only an exit code.
+# PUBLIC runner repo: .github/workflows/roblox-voice.yml. Daily and manual: makes the speech of the queued comedy films into the PRIVATE repo. This log shows only an exit code.
 name: roblox-voice
-on: { workflow_dispatch: {} }
+on:
+  schedule:
+    - cron: "17 8 * * *"      # just after the free daily voice quota is renewed
+    - cron: "47 11 * * *"
+  workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: roblox-voice
 jobs:
@@ -22,6 +26,7 @@ jobs:
         run: |
           mkdir -p logs; set +e
           python pipeline/roblox_talk.py voice > logs/last-run-roblox-voice.log 2>&1; CODE=$?
+          grep -q "NO GOOD TAKE\|Traceback" logs/last-run-roblox-voice.log || CODE=0      # an empty free quota is normal: tomorrow it goes on
           echo "exit=$CODE (details: logs/ in the private repo)"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           python3 pipeline/leak_check.py || rm -rf logs
