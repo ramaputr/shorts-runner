@@ -45,7 +45,7 @@ jobs:
           echo "$JOB exit=$CODE (details: logs/ in the private repo)"
           git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
           python3 pipeline/leak_check.py || rm -rf logs
-          git add memory/social.json || true; git add -f logs/ || true; git commit -q -m "social: $JOB" || true
+          git add memory/social.json memory/report || true; git add -f logs/ || true; git commit -q -m "social: $JOB" || true
           OK=1; for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && OK=0 && break || sleep 10; done
           [ $OK -eq 0 ] || { echo "the record could not be saved"; exit 1; }
           exit $CODE
