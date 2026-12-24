@@ -1,0 +1,31 @@
+# Monday report (PowerPoint) for the owner. The file and all numbers go to the PRIVATE studio repo only; this public log shows an exit code.
+name: weekly-report
+on:
+  schedule:
+    - cron: "40 0 * * 1"
+  workflow_dispatch:
+concurrency: weekly-report
+permissions: { contents: read }
+jobs:
+  deck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: mkdir -p npm && cd npm && npm init -y > /dev/null && npm install --silent pptxgenjs@4.0.1 jszip@3.10.1
+      - name: build (output kept out of this public log)
+        working-directory: studio
+        run: |
+          mkdir -p logs out reports; set +e
+          NODE_PATH="$GITHUB_WORKSPACE/npm/node_modules" python pipeline/weekly_report.py out/laporan-terbaru.pptx > logs/last-run-report.log 2>&1; CODE=$?
+          echo "report exit=$CODE"
+          if [ $CODE -eq 0 ]; then cp out/laporan-terbaru.pptx reports/; D=$(TZ=Asia/Jakarta date +%F); [ -f "reports/laporan-$D.json" ] || cp out/laporan-terbaru.json "reports/laporan-$D.json"; fi
+          git config user.name studio-bot && git config user.email studio-bot@users.noreply.github.com
+          python3 pipeline/leak_check.py || rm -rf logs
+          git add -f reports/ || true; git add -f logs/ || true; git commit -q -m "weekly report" || true
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && break || sleep 10; done
+          exit $CODE
