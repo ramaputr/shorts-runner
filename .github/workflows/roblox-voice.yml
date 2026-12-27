@@ -2,8 +2,10 @@
 name: roblox-voice
 on:
   schedule:
-    - cron: "17 8 * * *"      # just after the free daily voice quota is renewed
-    - cron: "47 11 * * *"
+    - cron: "9 8 * * *"      # just after the free daily voice quota is renewed; GitHub often starts these hours late or not at all, so there are several
+    - cron: "39 9 * * *"
+    - cron: "9 11 * * *"
+    - cron: "39 13 * * *"
   workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: roblox-voice
