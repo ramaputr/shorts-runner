@@ -1,10 +1,9 @@
-# PUBLIC runner repo: daily, the purchases Google paid back go on the list at https://habitsmith.web.app/refund.txt. Numbers only in this log.
+# PUBLIC runner repo: every three hours, the purchases Google paid back go on the list at https://habitsmith.web.app/refund.txt. Numbers only in this log.
 # Does nothing until the secret HABITSMITH_ROBOT is there. Red (GitHub emails you) when Google or the website says no; the website then stays as it was.
 name: habitsmith-refund
 on:
   schedule:
-    - cron: "23 4 * * *"
-    - cron: "41 16 * * *"
+    - cron: "23 1-22/3 * * *"
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: habitsmith-refund, cancel-in-progress: false }
