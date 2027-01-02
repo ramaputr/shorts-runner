@@ -1,0 +1,25 @@
+# PUBLIC runner repo: daily, the purchases Google paid back go on the list at https://habitsmith.web.app/refund.txt. Numbers only in this log.
+# Does nothing until the secret HABITSMITH_ROBOT is there. Red (GitHub emails you) when Google or the website says no; the website then stays as it was.
+name: habitsmith-refund
+on:
+  schedule:
+    - cron: "23 4 * * *"
+    - cron: "41 16 * * *"
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: habitsmith-refund, cancel-in-progress: false }
+jobs:
+  refund:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: echo "::add-mask::${{ secrets.STUDIO_REPO }}"
+      - uses: actions/checkout@v4
+        with: { repository: "${{ secrets.STUDIO_REPO }}", token: "${{ secrets.STUDIO_TOKEN }}", path: studio, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q requests google-auth
+      - run: python studio/pipeline/habitsmith_refund_test.py | tail -1
+      - env:
+          HABITSMITH_ROBOT: ${{ secrets.HABITSMITH_ROBOT }}
+        run: python studio/pipeline/habitsmith_refund.py
